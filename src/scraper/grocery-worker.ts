@@ -229,8 +229,14 @@ export function getPreview(ext: ScraperExtension, productId: string) {
 
 function ensureWorker(ext: ScraperExtension) {
   const running = runningJob(scope(ext));
+  // Another job (e.g. a catalog crawl) is using this site: queued items start when it ends.
   if (running) return running;
   return startJob(scope(ext), "scrape", (ctx) => work(ext, ctx));
+}
+
+/** Called when another job for this site ends: process anything that was queued meanwhile. */
+export function kickWorker(ext: ScraperExtension) {
+  if (queueOf(ext).length && !runningJob(scope(ext))) ensureWorker(ext);
 }
 
 async function work(ext: ScraperExtension, ctx: JobContext): Promise<string> {

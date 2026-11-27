@@ -27,6 +27,7 @@ import {
 } from "./modules/groceries/nutrition/index.js";
 import { usdaConfigured } from "./modules/groceries/nutrition/usda.js";
 import { getExtension, listExtensions, runners } from "./scraper/engine.js";
+import { crawlStatus, resetCrawl, setDepartments, startMeijerCrawl } from "./modules/groceries/meijer/crawl.js";
 import { clearCooldown, pacerStatus } from "./scraper/pacer.js";
 import {
   clearQueue, enqueueFill, enqueueManual, getPreview, runQueue, scrapeCounts, workerStatus,
@@ -435,6 +436,20 @@ app.get<{ Params: { ext: string; id: string } }>("/api/scraper/:ext/preview/:id"
   if (!p) throw new HttpError(404, "No preview for that product (run a dry run first)");
   return p;
 });
+
+/* ---------- Meijer catalog crawl (department pages) ---------- */
+
+app.get("/api/meijer/crawl", async () => crawlStatus());
+
+app.put<{ Body: { departments?: string[] } }>("/api/meijer/crawl/departments", async (req) =>
+  setDepartments(req.body?.departments ?? []));
+
+app.post<{ Body: { maxPages?: number } }>("/api/meijer/crawl/start", async (req, reply) => {
+  if (!dbConfigured()) throw new HttpError(400, "PostgreSQL is not configured. Add it in Settings → Connections.");
+  return reply.code(202).send(startMeijerCrawl(Number(req.body?.maxPages ?? 50)));
+});
+
+app.post("/api/meijer/crawl/reset", async () => resetCrawl());
 
 /* ---------- Settings -> Connections ---------- */
 

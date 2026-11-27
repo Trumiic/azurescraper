@@ -712,6 +712,7 @@ async function renderScraperTab(cat, mod) {
       : `${esc(mod.name)} has no public API, so everything comes from its product pages (real browser via FlareSolverr):
          name, UPC, image, regular and sale price (with sale end date), stock, aisle, category, ingredients and nutrition facts.`}</p>
     <div id="scStatus"></div>
+    ${mod.id === "meijer" ? `<div id="mcCrawl"></div>` : ""}
 
     <div class="panel">
       <h2>Add by item</h2>
@@ -800,7 +801,9 @@ async function renderScraperTab(cat, mod) {
         ${s.queue.length ? `<div class="chips">${s.queue.slice(0, 12).map((q) =>
           `<span class="chip">${q.kind === "manual" ? "★ " : ""}${esc((q.name ?? q.productId).slice(0, 40))}${q.dryRun ? " (dry run)" : ""}</span>`).join("")}
           ${s.queueLength > 12 ? `<span class="chip">+${s.queueLength - 12} more</span>` : ""}</div>` : ""}
-        <div class="last">${lastRunLine(s.last?.scrape)}${scheduleLine(s.schedule, "scrape")}</div>
+        <div class="last">${lastRunLine(s.last?.scrape)}${scheduleLine(s.schedule, "scrape")}
+          ${s.last?.crawl || s.schedule?.runs?.some((r) => r.job === "crawl")
+            ? `<div style="margin-top:6px"><span class="meta">Catalog crawl: </span>${s.last?.crawl ? lastRunLine(s.last.crawl) : `<span class="meta">never run</span>`}${scheduleLine(s.schedule, "crawl")}</div>` : ""}</div>
         ${jobBox(s.current)}
       </div>`;
   }
@@ -925,7 +928,71 @@ async function renderScraperTab(cat, mod) {
     } catch (x) { err.textContent = x.message; }
   });
 
+  const crawlHolder = document.getElementById("mcCrawl");
+  if (crawlHolder) mountMeijerCrawl(crawlHolder, () => refresh()).catch((e) => { err.textContent = e.message; });
   await refresh();
+}
+
+/* ---------- Meijer: catalog crawl panel ---------- */
+async function mountMeijerCrawl(holder, onChange) {
+  const render = async () => {
+    if (!holder.isConnected) return;
+    const c = await api("/api/meijer/crawl");
+    const estH = (pages) => (pages / 50 < 1 ? `${Math.round((pages / 50) * 60)} min` : `${Math.round((pages / 50) * 10) / 10} h`);
+    holder.innerHTML = `
+      <div class="panel">
+        <h2>Catalog crawl <span class="meta">(department pages: up to 52 products with prices per page)</span></h2>
+        <p class="meta">Walks each department's "view all" pages and saves every product with its price, sale price and stock.
+          Progress is saved after every page, so a long crawl continues where it stopped. Round <b>${c.round}</b>${c.complete ? " · <span class='result ok'>complete</span>" : ""}.</p>
+        <table class="nf-table recent crawl-table"><tbody>
+          ${c.departments.map((d) => `
+            <tr>
+              <td><b>${esc(d.label)}</b><div class="meta">${esc(d.path)}</div></td>
+              <td class="meta">${d.totalPages ? `page ${Math.min(d.pagesDone, d.totalPages)} / ${d.totalPages}` : d.pagesDone ? `${d.pagesDone} pages` : "not started"}</td>
+              <td class="meta">${d.items.toLocaleString()} products${d.totalCount ? ` of ${d.totalCount.toLocaleString()}` : ""}</td>
+              <td>${d.done ? `<span class="pill ${/same products/.test(d.note ?? "") ? "needs-config" : "ready"}">${/same products/.test(d.note ?? "") ? "Page # ignored" : "Done"}</span>` : d.pagesDone ? `<span class="pill planned">In progress</span>` : ""}</td>
+            </tr>
+            ${d.note && /same products/.test(d.note) ? `<tr><td colspan="4" class="result bad">${esc(d.note)}</td></tr>` : ""}`).join("")}
+        </tbody></table>
+        <div class="meta" style="margin-top:8px">${c.pagesLeftKnown ? `About <b>${c.pagesLeftKnown.toLocaleString()}</b> pages left (≈ ${estH(c.pagesLeftKnown)} at 50/hour)` : ""}
+          ${c.unknownDepartments ? `${c.pagesLeftKnown ? " + " : ""}${c.unknownDepartments} department(s) not sized yet (first page tells)` : ""}</div>
+        <div class="row" style="margin-top:12px">
+          <label class="meta">Pages this run
+            <select id="mcPages" style="min-width:auto;margin-left:6px">
+              ${[[25, "25 (~30 min)"], [50, "50 (~1 h)"], [100, "100 (~2 h)"], [200, "200 (~4 h)"], [400, "400 (~8 h)"], [5000, "Until done"]]
+                .map(([n, l]) => `<option value="${n}" ${n === 50 ? "selected" : ""}>${l}</option>`).join("")}
+            </select>
+          </label>
+          <button id="mcStart">${c.complete ? "Start next round" : c.departments.some((d) => d.pagesDone) ? "Continue crawl" : "Start crawl"}</button>
+          <button class="ghost small" id="mcReset">Restart round from page 1</button>
+          <button class="ghost small" id="mcEdit">Edit departments</button>
+        </div>
+        <div id="mcEditBox" hidden>
+          <textarea id="mcDepts" rows="6" spellcheck="false">${esc(c.departments.map((d) => `https://www.meijer.com${d.path}`).join("\n"))}</textarea>
+          <div class="actions"><button class="small" id="mcSave">Save departments</button>
+            <span class="meta">One department or category URL per line (anything under /shopping/departments/).</span></div>
+        </div>
+        <div id="mcMsg" class="meta" style="margin-top:8px"></div>
+      </div>`;
+
+    const msg = holder.querySelector("#mcMsg");
+    const act = (fn) => async () => {
+      msg.className = "meta"; msg.textContent = "";
+      try { await fn(); await render(); onChange?.(); } catch (e) { msg.className = "result bad"; msg.textContent = e.message; }
+    };
+    holder.querySelector("#mcStart").addEventListener("click", act(() =>
+      api("/api/meijer/crawl/start", { method: "POST", body: { maxPages: Number(holder.querySelector("#mcPages").value) } })));
+    holder.querySelector("#mcReset").addEventListener("click", act(async () => {
+      if (!confirm("Restart this crawl round from page 1 of every department? Saved products stay.")) return;
+      await api("/api/meijer/crawl/reset", { method: "POST" });
+    }));
+    holder.querySelector("#mcEdit").addEventListener("click", () => { const b = holder.querySelector("#mcEditBox"); b.hidden = !b.hidden; });
+    holder.querySelector("#mcSave").addEventListener("click", act(() =>
+      api("/api/meijer/crawl/departments", { method: "PUT", body: { departments: holder.querySelector("#mcDepts").value.split("\n") } })));
+    clearTimeout(holder._poll);
+    holder._poll = setTimeout(render, 8000);
+  };
+  await render();
 }
 
 /* ---------- Settings ---------- */

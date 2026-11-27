@@ -77,3 +77,26 @@ export function jsonish<T>(v: unknown): T | undefined {
   }
   return v as T;
 }
+
+/**
+ * Parse every JSON object that starts with `prefix` (which must begin with "{"),
+ * e.g. '{"dehydratedAt"' for React Query's cached requests. Faster and more
+ * reliable than findObjects() for very large objects.
+ */
+export function objectsStartingWith<T = Record<string, unknown>>(
+  text: string,
+  prefix: string,
+  accept: (o: Record<string, unknown>) => boolean,
+  limit = 20,
+): T[] {
+  const found: T[] = [];
+  for (let at = text.indexOf(prefix); at >= 0 && found.length < limit; at = text.indexOf(prefix, at + 1)) {
+    const t = objectAt(text, at);
+    if (!t) continue;
+    try {
+      const o = JSON.parse(t);
+      if (o && typeof o === "object" && accept(o)) found.push(o as T);
+    } catch { /* skip */ }
+  }
+  return found;
+}

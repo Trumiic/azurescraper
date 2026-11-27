@@ -189,6 +189,28 @@ meijer.com product pages embed a full product record in their Next.js page data
 - **Unit sanity check**: when an amount disagrees with its %DV by exactly 1,000x (e.g. Meijer's
   "Calcium 210mcg 15%"), the unit is corrected and noted in `item_detail.nutritionNotes`.
 
+#### Catalog crawl (filling the database with Meijer products)
+
+Meijer has no "all products" list, but every department has a "view all" page with Load More
+(`/shopping/departments/grocery?page=2`, ...). These pages embed Meijer's own product-search
+result (React Query cache: `getProductSearchInfinite`, 52 products per page) with each product's
+UPC, name, regular/sale price, sale end date, stock and images, plus the total product count.
+
+The **Catalog crawl** panel (Meijer Scraper tab) walks those pages:
+
+- Departments (editable): Grocery, Fresh, Household Essentials, Beauty & Personal Care, Electronics.
+  Any URL under `/shopping/departments/` works, including deeper categories.
+- **Pages this run**: 25 / 50 / 100 / 200 / 400 / until done. Progress is saved after every page,
+  so a crawl spread over several nights continues exactly where it stopped (batch limit,
+  interruption pause, cancel or redeploy). When a round completes, the next start begins a new
+  round (that is the weekly price pass).
+- Same safety rules as all scrapers (50 pages/hour, random gaps, one session, 6 h pause at the
+  first interruption). One page = up to 52 products, so ~2,600 products/hour.
+- **Self-check**: if page N returns the same products as the page before, Meijer ignored the page
+  number; that department is stopped and flagged ("Page # ignored") instead of saving duplicates.
+- Prices are saved only when the page is priced for the configured Meijer store.
+- After a crawl, **Fill nutrition & ingredients** visits product pages for the new items.
+
 Settings -> Connections -> **Meijer**: optional **Store ID** (e.g. `220`). When set, pages priced
 for another store don't save a price. meijer.com picks the store from your IP when none is set.
 
@@ -279,6 +301,8 @@ Redis is not set up yet, so nothing runs automatically. The agreed plan, in `src
 | Kroger price update (also applies the removal rule) | Daily |
 | Nutrition fill (USDA / Open Food Facts) | Weekly, after the crawl |
 | Kroger scraper (new items only) | Weekly, after the crawl, within 50/hour |
+| Meijer catalog crawl (catalog + prices) | Weekly |
+| Meijer nutrition for new items | After each Meijer crawl |
 
 The UI shows each plan as "on standby". When Redis is ready, the scheduler will start the same
 job functions the buttons use.
